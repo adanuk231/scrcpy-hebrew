@@ -622,12 +622,15 @@ class Daemon:
     def foreground(self):
         """(hwnd, serial, mode, tag) - tag is '' for a Latin layout."""
         hwnd = focused_window()
-        if not hwnd or exe_of_window(hwnd) not in TARGET_EXES:
+        if not hwnd:
+            return None, None, "", ""
+        owner = window_owners().get(int(hwnd))
+        if not owner and exe_of_window(hwnd) not in TARGET_EXES:
             return None, None, "", ""
         tid = user32.GetWindowThreadProcessId(hwnd, None)
         hkl = user32.GetKeyboardLayout(tid)
         tag = "" if layout_is_latin(hkl) else lang_tag(hkl)
-        serial = self.serial_for(hwnd)
+        serial = owner or self.serial_for(hwnd)
         return hwnd, serial, self.modes.get(serial, ""), tag
 
     def note(self, text):
