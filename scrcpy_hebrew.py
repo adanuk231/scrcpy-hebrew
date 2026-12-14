@@ -410,18 +410,57 @@ def window_title_for(serial, devices):
 
 SUBTYPE_RE = re.compile(r"mLanguageTag=([A-Za-z-]+).*?:\s*(\S*keyboard_layout_\S+)")
 
+LAYOUT_TAG_MAP = {
+    "hebrew": "he",
+    "english": "en",
+    "arabic": "ar",
+    "russian": "ru",
+    "ukrainian": "uk",
+    "greek": "el",
+    "french": "fr",
+    "german": "de",
+    "spanish": "es",
+    "italian": "it",
+    "portuguese": "pt",
+    "polish": "pl",
+    "turkish": "tr",
+    "persian": "fa",
+    "farsi": "fa",
+    "korean": "ko",
+    "japanese": "ja",
+    "chinese": "zh",
+    "thai": "th",
+    "hindi": "hi",
+    "vietnamese": "vi",
+}
 
-def hardware_layouts(serial):
+
+def _tag_from_layout(descriptor):
+    """Infer an ISO 639-1 tag from '.../keyboard_layout_hebrew' when Samsung HoneyBoard
+    reports mLanguageTag=null in dumpsys input Subtype to Layout Mappings."""
+    m = re.search(r"keyboard_layout_([a-z]+)", descriptor.lower())
+    return LAYOUT_TAG_MAP.get(m.group(1), "") if m else ""
+
+
+def hardware_layouts(serial, allow_none=False):
     """{'he': '<...>/keyboard_layout_hebrew', 'en': '.../english_us', ...}
 
     These are the hardware-keyboard layouts the phone has bound to an IME
     subtype - i.e. the languages it can actually type on a physical keyboard.
+    When allow_none=True, returns None if adb dumpsys returned empty (transient hiccup).
     """
+    dump = adb(serial, "shell", "dumpsys input")
+    if not dump.strip():
+        return None if allow_none else {}
     out = {}
-    for line in adb(serial, "shell", "dumpsys input").splitlines():
+    for line in dump.splitlines():
         m = SUBTYPE_RE.search(line)
         if m:
-            out.setdefault(m.group(1).split("-")[0].lower(), m.group(2))
+            raw_tag = m.group(1).split("-")[0].lower()
+            desc = m.group(2)
+            tag = _tag_from_layout(desc) if raw_tag in ("null", "und", "none") else raw_tag
+            if tag:
+                out.setdefault(tag, desc)
     return out
 
 
@@ -594,13 +633,16 @@ class Daemon:
                                   for serial, model in found.items())
             for serial in list(self.devices):
                 if serial not in self.modes:
-                    self.layouts[serial] = hardware_layouts(serial)
+                    layouts = hardware_layouts(serial, allow_none=True)
+                    if layouts is None:
+                        continue  # transient adb hiccup; retry next cycle instead of locking paste
+                    self.layouts[serial] = layouts
                     self.modes[serial] = ("uhid" if self.tags &
-                                          set(self.layouts[serial]) else "paste")
+                                          set(layouts) else "paste")
                     log("device %s (%s) -> %s mode, hardware layouts: %s"
                         % (serial, self.devices.get(serial, "?"),
                            self.modes[serial],
-                           ",".join(sorted(self.layouts[serial])) or "none"))
+                           ",".join(sorted(layouts)) or "none"))
             self.stop.wait(15)
 
     def serial_for(self, hwnd):
